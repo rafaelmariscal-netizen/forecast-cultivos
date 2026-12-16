@@ -1595,7 +1595,7 @@ function ratioCumplimiento(real, ppto){ return (ppto > 0 && real > 0) ? real/ppt
    • Egreso_t = PPTO Sin Destajo_t × CumplSD_t + Costo/kg PPTO_t × Kg_t   (Kg_t = la columna de producción de arriba)
    • Empaque_t = Costo/kg Empaque_t × Kg Espárrago_t, con Costo/kg acumulado HASTA LA SEMANA t (incluida), igual que el Excel
    • Sin presupuesto o sin real acumulado → cumplimiento 1.0. Sin kg presupuestados acumulados (Papa) → destajo = PPTO destajo. */
-const INICIO_FORECAST_ESTACIONAL = { egreso:{ y:2026, w:40 }, produccion:{ y:2026, w:42 }, ingreso:{ y:2026, w:40 }, depreciacion:{ y:2026, w:40 } };
+const INICIO_FORECAST_ESTACIONAL = { egreso:{ y:2026, w:40 }, produccion:{ y:2026, w:42 }, ingreso:{ y:2026, w:40 } };
 function inicioForecastEstacional(variable){
   const cut = state.cutoff[variable];
   const def = INICIO_FORECAST_ESTACIONAL[variable];
@@ -1715,7 +1715,7 @@ function egresoEmpaqueSemana(E, w){
 }
 // ¿Esta variable/método usa el inicio fijo del Forecast estacional?
 function usaInicioFijo(variable, method){
-  return metodoEfectivo(variable, method)==='estacional' && (variable==='egreso' || variable==='produccion' || variable==='ingreso' || variable==='depreciacion');
+  return metodoEfectivo(variable, method)==='estacional' && (variable==='egreso' || variable==='produccion' || variable==='ingreso');
 }
 // Real de las semanas ANTES del inicio fijo, por mes (lo que la columna Forecast estacional toma como real).
 function realAntesDelInicio(variable, crop){
@@ -1769,22 +1769,19 @@ function projectedWeeks(variable, crop, method, customHorizonMk){
       const P = paramsEstacional(crop);
       valueAt = w => produccionEstacionalSemana(P, w);
     } else if(variable==='depreciacion'){
-      const startD = inicioForecastEstacional('depreciacion');
+      const cutD = state.cutoff.depreciacion;
+      const currentMkD = cutD ? monthKeyForWeek(cutD, null) : CURRENT_MONTH_KEY;
       const pptoD = (state.weekVal.presupuesto.depreciacion && state.weekVal.presupuesto.depreciacion[crop]) || {};
-      const realD = (state.realWeek && state.realWeek.depreciacion && state.realWeek.depreciacion[crop]) || {};
-      // Cumplimiento acumulado hasta el último mes inmediato anterior completo (antes de startD)
+      // Cumplimiento acumulado hasta el último mes cerrado (< currentMkD)
       let sumR = 0, sumP = 0;
       const seasonMks = fullSeasonMonthsList();
-      const closedMks = seasonMks.filter(mk => startD && mk < monthKeyForWeek(startD, null));
+      const closedMks = seasonMks.filter(mk => mk < currentMkD);
       closedMks.forEach(mk => {
         sumR += ((state.monthly.depreciacion && state.monthly.depreciacion.real && state.monthly.depreciacion.real[crop]) || {})[mk] || 0;
         sumP += ((state.monthly.depreciacion && state.monthly.depreciacion.presupuesto && state.monthly.depreciacion.presupuesto[crop]) || {})[mk] || 0;
       });
       const cumplD = (sumP > 0 && sumR > 0) ? (sumR / sumP) : 1;
-      valueAt = w => {
-        if(startD && w.date < startD) return realD[w.wk] || 0;
-        return (pptoD[w.wk] || 0) * cumplD;
-      };
+      valueAt = w => (pptoD[w.wk] || 0) * cumplD;
     } else {
       const proy = (state.weekVal.proyeccion[variable][crop]) || {};
       valueAt = w => proy[w.wk]||0;
@@ -10686,7 +10683,15 @@ function getReportSeriesForEntity(crops, method, sc, seasonMks, maxSeasonMk, sel
     const usePureReal = (mk < selMk && (sIng.hasReal[mk] || sEgr.hasReal[mk]));
     const fIm = usePureReal ? rIm : (sIng.full[mk] || 0);
     const fEm = usePureReal ? rEm : (sEgr.full[mk] || 0);
-    const fDm = usePureReal ? rDm : (sDep.full[mk] || 0);
+    // Para depreciación: si mk < selMk y hay real, toma real; si mk >= selMk, calcula cumplimiento acumulado hasta selMk-1
+    let fDm = usePureReal ? rDm : (sDep.full[mk] || 0);
+    if(mk >= selMk && method === 'estacional'){
+      const depClosedMks = seasonMks.filter(m => m < selMk);
+      const rDepAcc = depClosedMks.reduce((a, m) => a + (sDep.real[m] || 0), 0);
+      const pDepAcc = depClosedMks.reduce((a, m) => a + (sDep.pres[m] || 0), 0);
+      const cDep = (pDepAcc > 0 && rDepAcc > 0) ? (rDepAcc / pDepAcc) : 1;
+      fDm = (sDep.pres[mk] || 0) * cDep;
+    }
     fI += fIm; fE += fEm; fD += fDm;
     fcstAcc.ing[mk] = fI;
     fcstAcc.egr[mk] = fE;
@@ -10849,11 +10854,17 @@ function getWeeklyBaselineAndPpto(crops, maxSeasonMk, selMk, method, sc){
   const sEgr = kindSeries('egreso', method, sc, effectiveCrops, seasonMks, 'mensual', maxSeasonMk);
   const sDep = kindSeries('depreciacion', method, sc, effectiveCrops, seasonMks, 'mensual', maxSeasonMk);
 
+  const depClosedMks2 = seasonMks.filter(m => m < selMk);
+  const rDepAcc2 = depClosedMks2.reduce((a, m) => a + (sDep.real[m] || 0), 0);
+  const pDepAcc2 = depClosedMks2.reduce((a, m) => a + (sDep.pres[m] || 0), 0);
+  const cDep2 = (pDepAcc2 > 0 && rDepAcc2 > 0) ? (rDepAcc2 / pDepAcc2) : 1;
+
   seasonMks.forEach(mk => {
     const usePureReal = (mk < selMk && (sIng.hasReal[mk] || sEgr.hasReal[mk]));
     byMonth[mk].fcstIng = usePureReal ? (sIng.real[mk] || 0) : (sIng.full[mk] || 0);
     byMonth[mk].fcstEgr = usePureReal ? (sEgr.real[mk] || 0) : (sEgr.full[mk] || 0);
-    byMonth[mk].fcstDep = usePureReal ? (sDep.real[mk] || 0) : (sDep.full[mk] || 0);
+    byMonth[mk].fcstDep = (mk < selMk && sDep.hasReal[mk]) ? (sDep.real[mk] || 0) :
+      (method === 'estacional' ? (sDep.pres[mk] || 0) * cDep2 : (sDep.full[mk] || 0));
 
     byMonth[mk].pptoIng = sIng.pres[mk] || 0;
     byMonth[mk].pptoEgr = sEgr.pres[mk] || 0;
