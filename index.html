@@ -590,8 +590,7 @@
                 <label for="repMesRealSelect">📅 Mes Real de corte:</label>
                 <select id="repMesRealSelect"></select>
               </div>
-              <button type="button" class="btn primary" id="btnCopiarReporte1">📋 Copiar tabla para correo</button>
-              <span class="copy-toast" id="copyToast1">✓ Copiada</span>
+              <button type="button" class="btn primary" id="btnExportarPdfReporte">📄 Exportar PDF ejecutivo</button>
             </div>
           </div>
           <div class="title-row info-row">
@@ -612,10 +611,7 @@
               <h4>Análisis de Impactos al EBITDA por Variable (Acumulado / ha) — <span id="rep2CropLabel" class="tablecrop-label"></span></h4>
               <p class="cardsub" id="rep2Sub">Descomposición de la variación entre el EBITDA Forecast y el EBITDA Presupuesto por hectárea (Egreso, Precio, Tipo de Cambio y Producción).</p>
             </div>
-            <div class="report-controls">
-              <button type="button" class="btn" id="btnCopiarReporte2">📋 Copiar impactos</button>
-              <span class="copy-toast" id="copyToast2">✓ Copiada</span>
-            </div>
+
           </div>
           <div class="title-row info-row">
             <button type="button" class="info-tip" aria-label="Cómo se calculan los impactos" aria-describedby="rep2Info">i</button>
@@ -10352,10 +10348,8 @@ function buildFilterUI(){
       renderReportesTab();
     });
   }
-  const btnCopy1 = document.getElementById('btnCopiarReporte1');
-  if(btnCopy1) btnCopy1.addEventListener('click', ()=> copyTableToClipboard('tablaReporteEjecutivo', 'copyToast1'));
-  const btnCopy2 = document.getElementById('btnCopiarReporte2');
-  if(btnCopy2) btnCopy2.addEventListener('click', ()=> copyTableToClipboard('tablaImpactosEbitda', 'copyToast2'));
+  const btnPdf = document.getElementById('btnExportarPdfReporte');
+  if(btnPdf) btnPdf.addEventListener('click', exportReportesToPDF);
 
   const tcEl = document.getElementById('tcBase');
   if(tcEl) tcEl.addEventListener('change', e=>{ state.tcBase = parseFloat(e.target.value)||16.9; });
@@ -10431,26 +10425,236 @@ function fmtEbitdaCell(ebitdaVal, ingresoVal){
   return `${moneyStr} <span class="ebitda-pct">${pctStr}</span>`;
 }
 
-function copyTableToClipboard(tableId, toastId){
-  const tbl = document.getElementById(tableId);
-  if(!tbl) return;
-  const rows = Array.from(tbl.querySelectorAll('tr'));
-  const tsv = rows.map(tr => Array.from(tr.children).map(td => td.innerText.replace(/\s+/g, ' ').trim()).join('\t')).join('\n');
-  if(navigator.clipboard && navigator.clipboard.writeText){
-    navigator.clipboard.writeText(tsv).catch(()=>{});
-  } else {
-    const ta = document.createElement('textarea');
-    ta.value = tsv;
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
+function exportReportesToPDF(){
+  renderReportesTab();
+  const logoEl = document.querySelector('.brand-logo');
+  const logoSrc = logoEl ? logoEl.src : '';
+  const { seasonMks, maxSeasonMk, selMk } = getRepHorizonMonths();
+  const method = state.filters.metodo;
+  const sc = state.filters.escenario;
+  const scCap = sc.charAt(0).toUpperCase() + sc.slice(1);
+  const sub1 = (document.getElementById('rep1Sub')||{}).textContent || '';
+  const sub2 = (document.getElementById('rep2Sub')||{}).textContent || '';
+  const crop2 = (document.getElementById('rep2CropLabel')||{}).textContent || '';
+  const tbl1Html = (document.getElementById('tablaReporteEjecutivo')||{}).outerHTML || '';
+  const tbl2Html = (document.getElementById('tablaImpactosEbitda')||{}).outerHTML || '';
+  const fechaEmision = new Date().toLocaleDateString('es-MX', { day:'2-digit', month:'long', year:'numeric' });
+
+  const win = window.open('', '_blank', 'width=1200,height=860');
+  if(!win){
+    alert('Por favor permite las ventanas emergentes en tu navegador para generar el PDF ejecutivo.');
+    return;
   }
-  const toast = document.getElementById(toastId);
-  if(toast){
-    toast.classList.add('show');
-    setTimeout(()=> toast.classList.remove('show'), 2200);
+
+  const docHtml = `<!doctype html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Proyecciones Financieras e Impactos al Objetivo</title>
+<style>
+  @page { size: letter landscape; margin: 11mm 12mm; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  body {
+    font-family: 'Segoe UI', 'Public Sans', system-ui, -apple-system, sans-serif;
+    color: #111827;
+    background: #ffffff;
+    margin: 0;
+    padding: 0;
+    font-size: 10px;
   }
+  .pdf-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 2.5px solid #1d6b4a;
+    padding-bottom: 8px;
+    margin-bottom: 12px;
+  }
+  .pdf-header-left { display: flex; flex-direction: column; gap: 3px; }
+  .pdf-eyebrow {
+    font-size: 8.5px;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #1d6b4a;
+  }
+  .pdf-title {
+    font-family: Georgia, 'Times New Roman', serif;
+    font-size: 20px;
+    font-weight: 700;
+    color: #0b0b0b;
+    margin: 0;
+    letter-spacing: -0.01em;
+  }
+  .pdf-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-size: 9.5px;
+    color: #4b5563;
+    margin-top: 2px;
+  }
+  .pdf-meta b { color: #111827; }
+  .pdf-logo { height: 54px; width: auto; object-fit: contain; }
+
+  .section-block { margin-bottom: 14px; }
+  .section-title {
+    font-size: 11.5px;
+    font-weight: 800;
+    color: #124f36;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin: 0 0 2px 0;
+  }
+  .section-sub {
+    font-size: 9px;
+    color: #6b7280;
+    margin: 0 0 6px 0;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 9px;
+    border: 1px solid #d1d5db;
+  }
+  th {
+    background: #f3f4f6 !important;
+    color: #111827 !important;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    padding: 5px 6px;
+    border-bottom: 1.5px solid #9ca3af;
+    border-right: 1px solid #e5e7eb;
+    text-align: right;
+    font-size: 8.2px;
+  }
+  th.col-crop, th.col-metric, .impact-table th:first-child { text-align: left; }
+  th.col-real { background: #e8f0fe !important; color: #1a56db !important; }
+  th.col-fcst { background: #e6f4ed !important; color: #124f36 !important; }
+  th.col-temp { background: #e5e7eb !important; color: #111827 !important; }
+  th.col-ppto { background: #e0f2fe !important; color: #0369a1 !important; }
+
+  td {
+    padding: 3.5px 6px;
+    border-bottom: 1px solid #e5e7eb;
+    border-right: 1px solid #f3f4f6;
+    text-align: right;
+    font-family: 'Consolas', 'IBM Plex Mono', monospace;
+    color: #374151;
+    white-space: nowrap;
+  }
+  td.crop-cell {
+    font-family: 'Segoe UI', sans-serif;
+    font-weight: 800;
+    font-size: 9.2px;
+    text-align: left;
+    background: #f9fafb !important;
+    color: #111827 !important;
+    border-right: 1px solid #d1d5db;
+    border-bottom: 1.5px solid #9ca3af;
+  }
+  td.metric-cell, .impact-table td:first-child {
+    font-family: 'Segoe UI', sans-serif;
+    font-weight: 600;
+    text-align: left;
+    color: #374151;
+    border-right: 1px solid #d1d5db;
+  }
+  tr.row-ebitda td {
+    font-weight: 700;
+    color: #111827;
+    background: #f2f9f5 !important;
+    border-bottom: 1.5px solid #9ca3af;
+  }
+  tr.row-ebitda td.metric-cell { color: #124f36; font-weight: 800; }
+  tr.row-cerezo-hdr td { border-top: 2px solid #1d6b4a; }
+  tr.row-cerezo-ebitda td {
+    background: #dcfce7 !important;
+    font-weight: 800;
+    color: #064e3b;
+    border-bottom: 2px solid #1d6b4a;
+  }
+  td.cell-real { background: #f4f8fe !important; }
+  td.cell-temp { font-weight: 700; background: #f9fafb !important; }
+  td.cell-ppto { background: #f0f9ff !important; }
+  .ebitda-pct { font-size: 8px; opacity: 0.85; margin-left: 2px; }
+  .pos-val { color: #059669 !important; font-weight: 700; }
+  .neg-val { color: #dc2626 !important; font-weight: 700; }
+
+  .impact-table tr.impact-ref td { background: #f9fafb !important; font-weight: 700; color: #111827; }
+  .impact-table tr.impact-total td {
+    background: #dcfce7 !important;
+    border-top: 1.5px solid #1d6b4a;
+    border-bottom: 2px solid #1d6b4a;
+    font-weight: 800;
+    color: #064e3b;
+  }
+
+  .pdf-footer {
+    margin-top: 10px;
+    padding-top: 6px;
+    border-top: 1px solid #e5e7eb;
+    display: flex;
+    justify-content: space-between;
+    font-size: 8px;
+    color: #6b7280;
+  }
+  .page-break { page-break-before: always; break-before: page; }
+</style>
+</head>
+<body>
+  <div class="pdf-header">
+    <div class="pdf-header-left">
+      <span class="pdf-eyebrow">El Cerezo Grupo Agrícola · Dirección Financiera</span>
+      <h1 class="pdf-title">Proyecciones Financieras e Impactos al Objetivo</h1>
+      <div class="pdf-meta">
+        <span>📅 <b>Corte Real:</b> ${monthLabel(selMk).toUpperCase()}</span>
+        <span>🌾 <b>Temporada:</b> ${CURRENT_SEASON} (${monthLabel(seasonMks[0])} – ${monthLabel(maxSeasonMk)})</span>
+        <span>📐 <b>Método:</b> ${METODO_LABEL[method]}</span>
+        <span>🧭 <b>Escenario:</b> ${scCap}</span>
+        <span>🕒 <b>Emitido:</b> ${fechaEmision}</span>
+      </div>
+    </div>
+    ${logoSrc ? `<img class="pdf-logo" src="${logoSrc}" alt="El Cerezo">` : ''}
+  </div>
+
+  <div class="section-block">
+    <h2 class="section-title">1. Resumen Ejecutivo Acumulado por Hectárea (Todos los Cultivos y Consolidado)</h2>
+    <p class="section-sub">${sub1}</p>
+    ${tbl1Html}
+  </div>
+
+  <div class="section-block page-break">
+    <div class="pdf-header" style="margin-bottom:10px;">
+      <div class="pdf-header-left">
+        <span class="pdf-eyebrow">El Cerezo Grupo Agrícola · Dirección Financiera</span>
+        <h1 class="pdf-title" style="font-size:17px;">Proyecciones Financieras e Impactos al Objetivo — Descomposición EBITDA</h1>
+      </div>
+      ${logoSrc ? `<img class="pdf-logo" style="height:42px;" src="${logoSrc}" alt="El Cerezo">` : ''}
+    </div>
+    <h2 class="section-title">2. Análisis de Impactos al EBITDA por Variable (Acumulado / ha) — ${crop2}</h2>
+    <p class="section-sub">${sub2}</p>
+    ${tbl2Html}
+  </div>
+
+  <div class="pdf-footer">
+    <span>Cifras acumuladas por hectárea · EBITDA = Ingreso − Egreso + Depreciación · Empaque integrado en Espárrago y Cerezo.</span>
+    <span>Confidencial — Uso exclusivo Dirección</span>
+  </div>
+
+  <script>
+    window.onload = function(){
+      setTimeout(function(){ window.focus(); window.print(); }, 250);
+    };
+  <\/script>
+</body>
+</html>`;
+
+  win.document.open();
+  win.document.write(docHtml);
+  win.document.close();
 }
 
 // Calcula serie acumulada con corte dinámico en selMk (real hasta selMk inclusive, forecast después)
