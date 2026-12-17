@@ -886,7 +886,7 @@ function mesUltimoReal(variable, cutoff){
   return monthKeyForWeek(ref, null);
 }
 function horizonFor(variable){
-  return { currentMk:CURRENT_MONTH_KEY, forecastMonths:FORECAST_MONTHS, horizonMk:HORIZON_MK, displayMonths:DISPLAY_MONTHS };
+  return VAR_HORIZON[variable] || { currentMk:CURRENT_MONTH_KEY, forecastMonths:FORECAST_MONTHS, horizonMk:HORIZON_MK, displayMonths:DISPLAY_MONTHS };
 }
 // Meses que muestra la gráfica/tabla de cada "kind" (producción usa su propio horizonte).
 function monthsForKind(kind){ return kind==='produccion' ? horizonFor('produccion').displayMonths : DISPLAY_MONTHS; }
@@ -2037,13 +2037,14 @@ function renderKpis(){
   const method = state.filters.metodo, sc = state.filters.escenario;
   const seasonMks = fullSeasonMonthsList();
   const startMk = seasonMks[0] || DISPLAY_MONTHS[0];
-  const endMk = seasonMks[seasonMks.length - 1] || HORIZON_MK;
-  const accumMonths = seasonMks.length ? seasonMks : monthRange(startMk, endMk);
-  const accumProdMonths = accumMonths;
+  const accumMonths = monthRange(startMk, HORIZON_MK);
+  const prodHorizon = horizonFor('produccion');
+  const accumProdMonths = monthRange(startMk, prodHorizon.horizonMk);
 
-  const rangeTxt = `${monthLabel(startMk)} – ${monthLabel(endMk)}`;
+  const rangeTxt = `${monthLabel(startMk)} – ${monthLabel(HORIZON_MK)}`;
+  const prodRangeTxt = `${monthLabel(startMk)} – ${monthLabel(prodHorizon.horizonMk)}`;
   const setLbl = (id, txt) => { const el = document.getElementById(id); if(el) el.textContent = txt; };
-  setLbl('lblKpiProduccion', `Producción acumulada · ${rangeTxt}`);
+  setLbl('lblKpiProduccion', `Producción acumulada · ${prodRangeTxt}`);
   setLbl('lblKpiIngreso', `Ingreso acumulado · ${rangeTxt}`);
   setLbl('lblKpiEgreso', `Egreso acumulado · ${rangeTxt}`);
   setLbl('lblKpiEbitda', `EBITDA acumulado · ${rangeTxt}`);
@@ -2051,9 +2052,9 @@ function renderKpis(){
 
   const sumMks = (obj, mks) => mks.reduce((a, mk) => a + (obj[mk] || 0), 0);
 
-  const ingSeries = monthlyParts('ingreso', crops, method, sc, accumMonths, endMk).full;
-  const egrSeries = monthlyParts('egreso', crops, method, sc, accumMonths, endMk).full;
-  const depSeries = monthlyParts('depreciacion', crops, method, sc, accumMonths, endMk).full;
+  const ingSeries = monthlyParts('ingreso', crops, method, sc, accumMonths).full;
+  const egrSeries = monthlyParts('egreso', crops, method, sc, accumMonths).full;
+  const depSeries = monthlyParts('depreciacion', crops, method, sc, accumMonths).full;
 
   const ingresoTotal = sumMks(ingSeries, accumMonths);
   const egresoTotal  = sumMks(egrSeries, accumMonths);
@@ -2088,7 +2089,7 @@ function renderKpis(){
   else if(margen<10){ cls='critical'; label='Crítico'; } else if(margen<25){ cls='warning'; label='Atención'; }
   document.getElementById('kpiMargenPill').innerHTML = `<span class="pill ${cls}">${label}</span>`;
 
-  const prodSeries = monthlyParts('produccion', crops, method, sc, accumProdMonths, endMk).full;
+  const prodSeries = monthlyParts('produccion', crops, method, sc, accumProdMonths).full;
   const produccionTotal = sumMks(prodSeries, accumProdMonths);
   const presuProduccionTotal = sumMks(historicalMonthly('produccion', 'presupuesto', crops, accumProdMonths), accumProdMonths);
   const hasProd = (state.raw.produccion||[]).length>0 && (produccionTotal>0 || presuProduccionTotal>0);
@@ -2121,12 +2122,10 @@ function renderLineWithBand(canvasId, legendId, kind, unitFmt, isPercent){
   if(!chartsAvailable()){ chartFallback(canvasId); return; }
   const crops = currentCropsSelection();
   const method = state.filters.metodo, sc = state.filters.escenario, vista = state.filters.vista;
-  const seasonMks = fullSeasonMonthsList();
-  const maxSeasonMk = seasonMks[seasonMks.length - 1] || HORIZON_MK;
-  const months = seasonMks.length ? seasonMks : monthsForKind(kind);
-  const act = kindSeries(kind, method, sc, crops, months, vista, maxSeasonMk);
-  const opt = kindSeries(kind, method, 'optimista', crops, months, vista, maxSeasonMk);
-  const pes = kindSeries(kind, method, 'pesimista', crops, months, vista, maxSeasonMk);
+  const months = monthsForKind(kind);   // producción: meses de su propio horizonte
+  const act = kindSeries(kind, method, sc, crops, months, vista);
+  const opt = kindSeries(kind, method, 'optimista', crops, months, vista);
+  const pes = kindSeries(kind, method, 'pesimista', crops, months, vista);
 
   let lastRealIdx = -1;
   months.forEach((mk,i)=>{ if(act.hasReal[mk]) lastRealIdx = i; });
