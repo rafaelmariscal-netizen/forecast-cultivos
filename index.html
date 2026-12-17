@@ -10703,11 +10703,9 @@ function getReportSeriesForEntity(crops, method, sc, seasonMks, maxSeasonMk, sel
 
     // Si el usuario seleccionó un mes real anterior al corte natural, en meses <= selMk que tengan real usamos el real cerrado,
     // y en selMk usamos el forecast del mes (real + proyección de semanas restantes de selMk)
-    const usePureReal = (mk < selMk && (sIng.hasReal[mk] || sEgr.hasReal[mk]));
-    const fIm = usePureReal ? rIm : (sIng.full[mk] || 0);
-    const fEm = usePureReal ? rEm : (sEgr.full[mk] || 0);
-    // Para depreciación: si mk < selMk y hay real, toma real; si mk >= selMk, calcula cumplimiento acumulado hasta selMk-1
-    let fDm = usePureReal ? rDm : (sDep.full[mk] || 0);
+    const fIm = sIng.full[mk] || 0;
+    const fEm = sEgr.full[mk] || 0;
+    let fDm = sDep.full[mk] || 0;
     if(mk >= selMk && method === 'estacional'){
       const depClosedMks = seasonMks.filter(m => m < selMk);
       const rDepAcc = depClosedMks.reduce((a, m) => a + (sDep.real[m] || 0), 0);
@@ -10901,9 +10899,8 @@ function getWeeklyBaselineAndPpto(crops, maxSeasonMk, selMk, method, sc){
   const cDep2 = (pDepAcc2 > 0 && rDepAcc2 > 0) ? (rDepAcc2 / pDepAcc2) : 1;
 
   seasonMks.forEach(mk => {
-    const usePureReal = (mk < selMk && (sIng.hasReal[mk] || sEgr.hasReal[mk]));
-    byMonth[mk].fcstIng = usePureReal ? (sIng.real[mk] || 0) : (sIng.full[mk] || 0);
-    byMonth[mk].fcstEgr = usePureReal ? (sEgr.real[mk] || 0) : (sEgr.full[mk] || 0);
+    byMonth[mk].fcstIng = sIng.full[mk] || 0;
+    byMonth[mk].fcstEgr = sEgr.full[mk] || 0;
     byMonth[mk].fcstDep = (mk < selMk && sDep.hasReal[mk]) ? (sDep.real[mk] || 0) :
       (method === 'estacional' ? (sDep.pres[mk] || 0) * cDep2 : (sDep.full[mk] || 0));
 
