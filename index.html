@@ -2603,11 +2603,8 @@ function renderPrecios(){
     }
   });
 
-  // 3) FORECAST: Ingreso Forecast / Producción Forecast + TC Prom. Pond. Forecast (Σ Ing. MXN / Σ Ing. USD)
+  // 3) FORECAST: Ingreso Forecast / Producción Forecast
   const prFcstMap = state.precioForecastMap || {};
-  const tcFcstMap = state.tcForecastMap || {};
-  const tcFcstData = {};
-  seasonMks.forEach(mk => { tcFcstData[mk] = { mxn:0, usd:0 }; });
   seasonMks.forEach(mk => {
     cropsList.forEach(c => {
       const pnac = pctNacMap[c] != null ? pctNacMap[c] : 0;
@@ -2615,15 +2612,10 @@ function renderPrecios(){
       const pws = projectedWeeks('produccion', c, 'estacional', maxSeasonMk).filter(w => w.mk === mk);
       pws.forEach(w => {
         const pr = (prFcstMap[c] && prFcstMap[c][w.wk]) || { pExp:0, pNac:0 };
-        const tc = tcFcstMap[w.wk] || state.tcBase || 18.40;
-        const kgExp = w.v * pexp;
-        const usdWk = kgExp * pr.pExp;
-        const mxnWk = usdWk * tc;
-        tcFcstData[mk].usd += usdWk;
-        tcFcstData[mk].mxn += mxnWk;
         if(isExp){
+          const kgExp = w.v * pexp;
           fcstData[mk].den += kgExp;
-          fcstData[mk].num += usdWk;
+          fcstData[mk].num += kgExp * pr.pExp;
         } else {
           const kgNac = w.v * pnac;
           fcstData[mk].den += kgNac;
@@ -2634,31 +2626,26 @@ function renderPrecios(){
   });
 
   const isAccum = (vista === 'acumulado');
-  const pReal = [], pPpto = [], pFcst = [], tcFcstArr = [];
+  const pReal = [], pPpto = [], pFcst = [];
   let accNumR = 0, accDenR = 0;
   let accNumP = 0, accDenP = 0;
   let accNumF = 0, accDenF = 0;
-  let accTcMxn = 0, accTcUsd = 0;
 
   months.forEach(mk => {
     const rD = realData[mk] || { num:0, den:0 };
     const pD = pptoData[mk] || { num:0, den:0 };
     const fD = fcstData[mk] || { num:0, den:0 };
-    const tD = tcFcstData[mk] || { mxn:0, usd:0 };
     if(isAccum){
       accNumR += rD.num; accDenR += rD.den;
       accNumP += pD.num; accDenP += pD.den;
       accNumF += fD.num; accDenF += fD.den;
-      accTcMxn += tD.mxn; accTcUsd += tD.usd;
       pReal.push(accDenR > 0 ? accNumR/accDenR : null);
       pPpto.push(accDenP > 0 ? accNumP/accDenP : null);
       pFcst.push(accDenF > 0 ? accNumF/accDenF : null);
-      tcFcstArr.push(accTcUsd > 0 ? accTcMxn/accTcUsd : null);
     } else {
       pReal.push(rD.den > 0 ? rD.num/rD.den : null);
       pPpto.push(pD.den > 0 ? pD.num/pD.den : null);
       pFcst.push(fD.den > 0 ? fD.num/fD.den : null);
-      tcFcstArr.push(tD.usd > 0 ? tD.mxn/tD.usd : null);
     }
   });
 
@@ -2697,7 +2684,7 @@ function renderPrecios(){
   const tbl = document.getElementById('tablaPrecios');
   if(!tbl) return;
   const unitLbl = isExp ? 'USD/kg' : 'MXN/kg';
-  tbl.querySelector('thead').innerHTML = `<tr><th>Mes</th><th>Precio Real (${unitLbl})</th><th>Precio PPTO (${unitLbl})</th><th>Precio Forecast (${unitLbl})</th><th>TC Prom. Pond. Forecast</th><th>Var. Forecast vs PPTO</th></tr>`;
+  tbl.querySelector('thead').innerHTML = `<tr><th>Mes</th><th>Precio Real (${unitLbl})</th><th>Precio PPTO (${unitLbl})</th><th>Precio Forecast (${unitLbl})</th><th>Var. Forecast vs PPTO</th></tr>`;
   const tbody = tbl.querySelector('tbody');
   tbody.innerHTML = '';
 
@@ -2709,12 +2696,10 @@ function renderPrecios(){
     if(fV != null && pV != null && pV > 0){ diff = fV - pV; pct = (diff / pV) * 100; }
     const tr = document.createElement('tr');
     if(mk === CURRENT_MONTH_KEY) tr.className = 'now';
-    const tcV = tcFcstArr[i];
     tr.innerHTML = `<td>${monthLabel(mk)}</td>
       <td>${rV != null ? '$'+rV.toFixed(2) : '—'}</td>
       <td>${pV != null ? '$'+pV.toFixed(2) : '—'}</td>
       <td class="active-method">${fV != null ? '$'+fV.toFixed(2) : '—'}</td>
-      <td>${tcV != null ? '$'+tcV.toFixed(4) : '—'}</td>
       <td>${varianceCellHTML(diff, pct, pMeta)}</td>`;
     tbody.appendChild(tr);
   });
@@ -2734,14 +2719,10 @@ function renderPrecios(){
     if(tF != null && tP != null && tP > 0){ tDiff = tF - tP; tPct = (tDiff / tP) * 100; }
     const totalRow = document.createElement('tr');
     totalRow.className = 'total-row';
-    let pTcMxn = 0, pTcUsd = 0;
-    months.forEach(mk => { pTcMxn += (tcFcstData[mk]||{}).mxn || 0; pTcUsd += (tcFcstData[mk]||{}).usd || 0; });
-    const tTc = pTcUsd > 0 ? pTcMxn/pTcUsd : null;
     totalRow.innerHTML = `<td>Promedio Ponderado ${monthLabel(months[0])} – ${monthLabel(months[months.length-1])}</td>
       <td>${tR != null ? '$'+tR.toFixed(2) : '—'}</td>
       <td>${tP != null ? '$'+tP.toFixed(2) : '—'}</td>
       <td class="active-method">${tF != null ? '$'+tF.toFixed(2) : '—'}</td>
-      <td>${tTc != null ? '$'+tTc.toFixed(4) : '—'}</td>
       <td>${varianceCellHTML(tDiff, tPct, pMeta)}</td>`;
     tbody.appendChild(totalRow);
 
@@ -2760,14 +2741,10 @@ function renderPrecios(){
 
     const tRow = document.createElement('tr');
     tRow.className = 'total-row';
-    let sTcMxn = 0, sTcUsd = 0;
-    seasonMks.forEach(mk => { sTcMxn += (tcFcstData[mk]||{}).mxn || 0; sTcUsd += (tcFcstData[mk]||{}).usd || 0; });
-    const julTc = sTcUsd > 0 ? sTcMxn/sTcUsd : null;
     tRow.innerHTML = `<td>Promedio Ponderado Temporada (JUL-JUL)</td>
       <td>${julR != null ? '$'+julR.toFixed(2) : '—'}</td>
       <td>${julP != null ? '$'+julP.toFixed(2) : '—'}</td>
       <td class="active-method">${julF != null ? '$'+julF.toFixed(2) : '—'}</td>
-      <td>${julTc != null ? '$'+julTc.toFixed(4) : '—'}</td>
       <td>${varianceCellHTML(jDiff, jPct, pMeta)}</td>`;
     tbody.appendChild(tRow);
   }
@@ -10655,9 +10632,10 @@ function exportReportesToPDF(){
       <h1 class="pdf-title">Proyecciones Financieras e Impactos al Objetivo</h1>
       <div class="pdf-meta">
         <span>📅 <b>Corte Real:</b> ${monthLabel(selMk).toUpperCase()}</span>
-        <span>🌾 <b>Temporada:</b> ${CURRENT_SEASON}</span>
+        <span>🌾 <b>Temporada:</b> ${CURRENT_SEASON} (${monthLabel(seasonMks[0])} – ${monthLabel(maxSeasonMk)})</span>
         <span>📐 <b>Método:</b> ${METODO_LABEL[method]}</span>
         <span>🧭 <b>Escenario:</b> ${scCap}</span>
+        <span>🕒 <b>Emitido:</b> ${fechaEmision}</span>
       </div>
     </div>
     ${logoSrc ? `<img class="pdf-logo" src="${logoSrc}" alt="El Cerezo">` : ''}
