@@ -1346,9 +1346,10 @@ function parseProduccionPptoSlot(text, tipo){
   const records = [], errors = [], notes = [];
   if(!rows.length) return { records, errors, notes };
   const header = (rows[0]||[]).map(h => String(h||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim());
-  const isMulti = header.some(h => h.includes('exportacion')) && header.some(h => h.includes('nacional'));
-  if(!isMulti) return parseSlot(text, tipo);
-  const idxExp = header.findIndex(h => h.includes('exportacion'));
+const isVenta   = header.some(h => h.includes('exportacion')) && header.some(h => h.includes('nacional'));
+  const isMetrica = header.some(h => h === 'okr') && header.some(h => h.includes('nacional'));
+  if(!isVenta && !isMetrica) return parseSlot(text, tipo);
+  const idxExp = isMetrica ? header.findIndex(h => h === 'okr') : header.findIndex(h => h.includes('exportacion'));
   const idxNac = header.findIndex(h => h.includes('nacional'));
   const idxMes = header.findIndex(h => h === 'mes');
   for(let i=1; i<rows.length; i++){
@@ -2602,7 +2603,7 @@ function renderPrecios(){
 
   // 2) PPTO: Ingreso PPTO (expUsd o nacMxn) / Producción PPTO (kg)
   const ingPptoRecs = (state.raw.ingreso || []).filter(r => r.tipo==='presupuesto' && cropsList.includes(r.cultivo));
-  const prdPptoRecs = (state.raw.produccion || []).filter(r => r.tipo==='presupuesto' && cropsList.includes(r.cultivo));
+ const prdPptoRecs = (state.raw.produccion || []).filter(r => r.tipo==='presupuesto_venta' && cropsList.includes(r.cultivo));
   ingPptoRecs.forEach(r => {
     if(r.mk && pptoData[r.mk]){
       pptoData[r.mk].num += isExp ? (r.expUsd||0) : (r.nacMxn||0);
@@ -3209,7 +3210,7 @@ function renderComparativoTab(){
    ============================================================ */
 const SLOT_DEFS = [
   { tipo:'real', variable:'egreso' }, { tipo:'real', variable:'ingreso' }, { tipo:'real', variable:'produccion' }, { tipo:'real', variable:'depreciacion' }, { tipo:'real', variable:'kilos_vendidos' }, { tipo:'real', variable:'precio' }, { tipo:'real', variable:'tc' },
-  { tipo:'presupuesto', variable:'egreso' }, { tipo:'presupuesto', variable:'ingreso' }, { tipo:'presupuesto', variable:'produccion' }, { tipo:'presupuesto', variable:'depreciacion' }, { tipo:'presupuesto', variable:'precio' },
+  { tipo:'presupuesto', variable:'egreso' }, { tipo:'presupuesto', variable:'ingreso' }, { tipo:'presupuesto', variable:'produccion' }, { tipo:'presupuesto_venta', variable:'produccion' }, { tipo:'presupuesto', variable:'depreciacion' }, { tipo:'presupuesto', variable:'precio' },
   { tipo:'proyeccion', variable:'egreso' }, { tipo:'proyeccion', variable:'ingreso' }, { tipo:'proyeccion', variable:'produccion' }, { tipo:'proyeccion', variable:'precio' },
   { tipo:'variacion', variable:'egreso' }, { tipo:'variacion', variable:'produccion' },
   { tipo:'presupuesto_sd', variable:'egreso' }, { tipo:'real_sd', variable:'egreso' }
@@ -3218,7 +3219,7 @@ function slotLabel(tipo, variable){
   if(tipo==='variacion') return variable==='produccion' ? 'Factor Producción (método estacional)' : 'Variación Egreso (método estacional)';
   return TIPO_LABEL[tipo];
 }
-const TIPO_LABEL = { real:'Real', presupuesto:'Presupuesto', proyeccion:'Proyección equipo', variacion:'Variación % (método estacional)',
+const TIPO_LABEL = { presupuesto_venta: 'PPTO Producción (VENTA)', real:'Real', presupuesto:'Presupuesto', proyeccion:'Proyección equipo', variacion:'Variación % (método estacional)',
   presupuesto_sd:'PPTO sin destajo (pestaña "PPTO Egreso - Dest")', real_sd:'Real sin destajo (pestaña "REAL Egreso - Dest")' };
 const VAR_LABEL = { egreso:'Egreso', ingreso:'Ingreso', produccion:'Producción', depreciacion:'Depreciación', kilos_vendidos:'Kilos Vendidos', precio:'Precios', tc:'Tipo de Cambio' };
 
@@ -9945,7 +9946,7 @@ function cargarDatosEnEstado(texts, nowRef, ui){
       : (variable==='tc' ? parseTcSlot(rawTxt)
         : (variable==='ingreso' ? parseIngresoSlot(rawTxt, tipo)
           : (variable==='kilos_vendidos' ? parseKilosVendidosSlot(rawTxt, tipo)
-            : (variable==='produccion' && tipo==='presupuesto' ? parseProduccionPptoSlot(rawTxt, tipo) : parseSlot(rawTxt, tipo)))));
+            : (variable==='produccion' && (tipo==='presupuesto' || tipo==='presupuesto_venta') ? parseProduccionPptoSlot(rawTxt, tipo) : parseSlot(rawTxt, tipo)))));
     parsed[variable+'|'+tipo] = records;
     errs.forEach(e=> errors.push(`[${VAR_LABEL[variable]} · ${slotLabel(tipo,variable)}] ${e}`));
     (nts||[]).forEach(n=> notes.push(`[${VAR_LABEL[variable]} · ${slotLabel(tipo,variable)}] ${n}`));
@@ -10071,6 +10072,14 @@ function cargarDatosEnEstado(texts, nowRef, ui){
     const kgNac = r.kgNac != null ? r.kgNac : 0;
     (state.pptoProdOkr[r.cultivo] = state.pptoProdOkr[r.cultivo]||{})[wk] = kgOkr;
     (state.pptoProdNac[r.cultivo] = state.pptoProdNac[r.cultivo]||{})[wk] = kgNac;
+  });
+  // PPTO Producción por tipo de VENTA (para denominadores de Precio PPTO)
+  state.pptoProdVenta = {};
+  (parsed['produccion|presupuesto_venta']||[]).forEach(r=>{
+    if(!r.date) return;
+    const wk = weekKey(r.date);
+    const c = state.pptoProdVenta[r.cultivo] = state.pptoProdVenta[r.cultivo] || {};
+    c[wk] = { kgExp: r.kgExp||0, kgNac: r.kgNac||0 };
   });
 
   state.variacion = {};
