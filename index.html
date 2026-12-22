@@ -1088,18 +1088,18 @@ function layoutFromHeader(row){
   const find = re => norm.findIndex(h=> re.test(h));
   const cultivoIdx = find(/^cultivo$/), ejercicioIdx = find(/^(ejercicio|ano|anio|año|year)$/), semanaIdx = find(/^semana$/);
   const mesIdx = find(/^mes$/);
-  // Columna del %: la última columna (que no sea llave) cuyo título diga variación / factor / %.
-  // La columna 0 suele ser solo la etiqueta de la hoja ("Factor Producción", "Variación Egreso"), así que
-  // no se usa si hay otra opción. Si ningún título coincide (p. ej. la columna del % se llama "Producción"),
-  // se toma la primera columna después de "semana" que no sea llave.
   const keyCol = i => i===cultivoIdx || i===ejercicioIdx || i===semanaIdx || i===mesIdx;
   const cand = norm.map((h,i)=>i).filter(i=> !keyCol(i));
   const matches = cand.filter(i=> /variaci|factor|%/.test(norm[i]));
   const nonLabel = matches.filter(i=> i!==0);
-  let importeIdx = nonLabel.length ? nonLabel[nonLabel.length-1] : -1;
+  // Si hay 2 columnas de factor/variación (OKR y Nacional), las detectamos por nombre o por orden
+  const nacIdx = nonLabel.find(i=> /nac|proceso/.test(norm[i]));
+  const okrIdx = nonLabel.find(i=> /okr|exp/.test(norm[i]));
+  let importeIdx = okrIdx != null ? okrIdx : (nonLabel.length ? nonLabel[0] : -1);
+  let importeNacIdx = nacIdx != null ? nacIdx : (nonLabel.length >= 2 && nonLabel[1] !== importeIdx ? nonLabel[1] : -1);
   if(importeIdx<0){ const after = cand.filter(i=> i>semanaIdx); importeIdx = after.length ? after[0] : (matches.length ? matches[matches.length-1] : -1); }
   if(cultivoIdx<0 || ejercicioIdx<0 || semanaIdx<0 || importeIdx<0) return null;
-  return { cultivoIdx, ejercicioIdx, semanaIdx, importeIdx, mesIdx: mesIdx<0 ? null : mesIdx };
+  return { cultivoIdx, ejercicioIdx, semanaIdx, importeIdx, importeNacIdx: importeNacIdx<0 ? null : importeNacIdx, mesIdx: mesIdx<0 ? null : mesIdx };
 }
 function parseMoney(v){
   if(v==null) return NaN;
@@ -1422,7 +1422,13 @@ function parseSlot(text, tipo){
       cultivo = OTHER_LABEL;
       notes.push(`Fila ${rownum}: "${cleaned}" no es uno de los 7 cultivos — se agrupó como Empaque/Otros.`);
     }
-    const wk = weekKey(date); records.push({ tipo, wk, cultivo, cultivoRaw:String(cultivoRaw||'').trim().toUpperCase(), ejercicio:String(ejercicioRaw).trim(), semana, importe, date, mes,
+   let importeNac = 0;
+    if(isVar && layout.importeNacIdx != null){
+      const rawNac = row[layout.importeNacIdx];
+      const pNac = parsePercent(rawNac);
+      if(Number.isFinite(pNac)) importeNac = pNac;
+    }
+    const wk = weekKey(date); records.push({ tipo, wk, cultivo, cultivoRaw:String(cultivoRaw||'').trim().toUpperCase(), ejercicio:String(ejercicioRaw).trim(), semana, importe, importeNac, date, mes,
       pctSign: isVar && String(rawImporte).includes('%') });
   }
   const finalRecords = cumulative ? decumulate(records) : records;
@@ -1681,6 +1687,12 @@ function kgEstacional(P, w){
   if(P.startP && w.date < P.startP) return P.realP[w.wk]||0;
   return (P.pptoP[w.wk]||0) * (P.cumP[w.wk] ?? 1) * (1 + (P.facP[w.wk]||0));
 }
+  function kgEstacionalNac(crop, P, w){
+  if(P.startP && w.date < P.startP) return 0;
+  const pptoNacW = (state.pptoProdNac && state.pptoProdNac[crop] && state.pptoProdNac[crop][w.wk]) || 0;
+  const facNacW  = (state.factorProdNac && state.factorProdNac[crop] && state.factorProdNac[crop][w.wk]) || 0;
+  return pptoNacW * (P.cumP[w.wk] ?? 1) * (1 + facNacW);
+}
 function produccionEstacionalSemana(P, w){ return kgEstacional(P, w); }
 function egresoEstacionalSemana(P, w){
   const sd = (P.pptoSD[w.wk]||0) * (P.cumSD[w.wk] ?? 1);
@@ -1758,12 +1770,16 @@ function projectedWeeks(variable, crop, method, customHorizonMk){
         const prMap = (state.precioForecastMap && state.precioForecastMap[crop]) || {};
         const pnac = pctNacMap[crop] != null ? pctNacMap[crop] : 0;
         const pexp = 1 - pnac;
+      const P_nac = paramsEstacional(crop);
         valueAt = w => {
           if(startI && w.date < startI) return (state.realWeek.ingreso[crop]||{})[w.wk]||0;
-          const kg = prodMap[w.wk] || 0;
+          const kgOkr = prodMap[w.wk] || 0;
+          const kgNac = kgEstacionalNac(crop, P_nac, w);
           const pr = prMap[w.wk] || { pExp:0, pNac:0 };
           const tc = tcMap[w.wk] || state.tcBase || 18.40;
-          return (kg * pexp) * (pr.pExp * tc) + (kg * pnac) * pr.pNac;
+          const ingExp = (kgOkr * pexp) * (pr.pExp * tc);
+          const ingNac = ((kgOkr * pnac) * pr.pNac) + (kgNac * pr.pNac);
+          return ingExp + ingNac;
         };
       }
     } else if(variable==='produccion'){
@@ -10029,7 +10045,26 @@ function cargarDatosEnEstado(texts, nowRef, ui){
   state.factorScale = varRecs.length ? normalizeFactorScale(varRecs) : null;
   if(state.factorScale==='enteros') notes.push('[Variación Egreso] Los % vienen como enteros (p. ej. 12 = 12%) — se dividieron entre 100.');
   state.factor = weekMap(varRecs, 'Variación Egreso', false);
-
+// Factor Producción Nacional (nueva columna)
+  state.factorProdNac = {};
+  prodVarRecs.forEach(r=>{
+    if(!r.date) return;
+    const wk = weekKey(r.date);
+    const val = (r.importeNac != null && Number.isFinite(r.importeNac)) ? r.importeNac : 0;
+    const c = state.factorProdNac[r.cultivo] = state.factorProdNac[r.cultivo] || {};
+    c[wk] = state.factorScaleProd==='enteros' ? val/100 : val;
+  });
+  // PPTO Producción separado en OKR (kgExp) y Nacional (kgNac)
+  state.pptoProdOkr = {}; state.pptoProdNac = {};
+  (parsed['produccion|presupuesto']||[]).forEach(r=>{
+    if(!r.date) return;
+    const wk = weekKey(r.date);
+    const kgOkr = r.kgExp != null ? r.kgExp : (r.importe || 0);
+    const kgNac = r.kgNac != null ? r.kgNac : 0;
+    (state.pptoProdOkr[r.cultivo] = state.pptoProdOkr[r.cultivo]||{})[wk] = kgOkr;
+    (state.pptoProdNac[r.cultivo] = state.pptoProdNac[r.cultivo]||{})[wk] = kgNac;
+  });
+  
   // ---- Factor Producción (método "Forecast estacional" de Producción) ----
   // Misma normalización que egreso: si la hoja trae enteros (10 = 10%) se dividen entre 100.
   // weekMap toma UNA vez cada [cultivo, ejercicio, semana] → el cruce con PPTO Producción no duplica.
