@@ -10041,11 +10041,12 @@ function cargarDatosEnEstado(texts, nowRef, ui){
   ['presupuesto','proyeccion'].forEach(t=> VARIABLES.forEach(v=>{
     state.weekVal[t][v] = weekMap(parsed[v+'|'+t]||[], `${VAR_LABEL[v]} · ${TIPO_LABEL[t]}`, true);
   }));
-  const varRecs = parsed['egreso|variacion']||[];
-  state.factorScale = varRecs.length ? normalizeFactorScale(varRecs) : null;
-  if(state.factorScale==='enteros') notes.push('[Variación Egreso] Los % vienen como enteros (p. ej. 12 = 12%) — se dividieron entre 100.');
-  state.factor = weekMap(varRecs, 'Variación Egreso', false);
-// Factor Producción Nacional (nueva columna)
+const prodVarRecs = parsed['produccion|variacion']||[];
+  state.factorScaleProd = prodVarRecs.length ? normalizeFactorScale(prodVarRecs) : null;
+  if(state.factorScaleProd==='enteros') notes.push('[Factor Producción] Los % vienen como enteros (p. ej. 10 = 10%) — se dividieron entre 100.');
+  state.factorProd = weekMap(prodVarRecs, 'Factor Producción', false);
+
+  // Factor Producción Nacional (nueva columna)
   state.factorProdNac = {};
   prodVarRecs.forEach(r=>{
     if(!r.date) return;
