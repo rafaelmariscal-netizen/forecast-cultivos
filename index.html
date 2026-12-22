@@ -1371,9 +1371,9 @@ function parseProduccionPptoSlot(text, tipo){
       cultivo = OTHER_LABEL;
     }
     const mes = (idxMes>=0 && row[idxMes]) ? String(row[idxMes]).trim() || null : null;
-    records.push({
+   records.push({
       tipo, wk:weekKey(date), cultivo, cultivoRaw:String(cultivoRaw||'').trim().toUpperCase(),
-      ejercicio:String(ejercicioRaw).trim(), semana, importe: kgExp + kgNac, kgExp, kgNac,
+      ejercicio:String(ejercicioRaw).trim(), semana, importe: kgExp, kgExp, kgNac,
       date, mes
     });
   }
