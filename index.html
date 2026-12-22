@@ -1346,6 +1346,51 @@ function parseProduccionPptoSlot(text, tipo){
   const records = [], errors = [], notes = [];
   if(!rows.length) return { records, errors, notes };
   const header = (rows[0]||[]).map(h => String(h||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim());
+
+  // Formato nuevo (imagen 3): fecha | ejercicio | semana | CULTIVO | METRICA (OKR/Nacional) | TIPO DE PRODUCCION | kilos
+  const idxMetrica = header.findIndex(h => h.includes('metrica'));
+  const idxKilos   = header.findIndex(h => h.includes('kilo'));
+  if(idxMetrica >= 0 && idxKilos >= 0){
+    const idxEj      = header.findIndex(h => h.includes('ejercicio'));
+    const idxSem     = header.findIndex(h => h.includes('semana'));
+    const idxCultivo = header.findIndex(h => h.includes('cultivo'));
+    const idxMes     = header.findIndex(h => h === 'mes');
+    const grouped = {};
+    for(let i=1; i<rows.length; i++){
+      const row = rows[i];
+      if(row.length <= idxKilos) continue;
+      const cultivoRaw = row[idxCultivo];
+      const ejercicioRaw = row[idxEj];
+      const semana = parseInt(row[idxSem], 10);
+      const date = resolveRowDate(ejercicioRaw, semana);
+      if(!date) continue;
+      const kg = parseMoney(row[idxKilos]);
+      if(!Number.isFinite(kg)) continue;
+      let cultivo = normalizeCropName(cultivoRaw);
+      if(!cultivo){
+        const cleaned = String(cultivoRaw||'').trim();
+        if(!cleaned) continue;
+        cultivo = OTHER_LABEL;
+      }
+      const metrica = String(row[idxMetrica]||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim();
+      const wk = weekKey(date);
+      const key = cultivo + '|' + wk;
+      if(!grouped[key]){
+        const mes = (idxMes>=0 && row[idxMes]) ? String(row[idxMes]).trim() || null : null;
+        grouped[key] = {
+          tipo, wk, cultivo, cultivoRaw:String(cultivoRaw||'').trim().toUpperCase(),
+          ejercicio:String(ejercicioRaw).trim(), semana, importe:0, kgExp:0, kgNac:0,
+          date, mes
+        };
+      }
+      if(metrica === 'OKR') grouped[key].kgExp += kg;
+      else grouped[key].kgNac += kg;
+      grouped[key].importe = grouped[key].kgExp + grouped[key].kgNac;
+    }
+    return { records: Object.values(grouped), errors, notes };
+  }
+
+  // Respaldo: formato anterior (imagen 2)
   const isMulti = header.some(h => h.includes('exportacion')) && header.some(h => h.includes('nacional'));
   if(!isMulti) return parseSlot(text, tipo);
   const idxExp = header.findIndex(h => h.includes('exportacion'));
